@@ -242,7 +242,6 @@ class VMwareVspanSession(PyVmomi):
         self.dv_switch = find_dvs_by_name(self.content, self.switch)
         if self.dv_switch is None:
             self.module.fail_json(msg="There is no dvSwitch with the name: {0:s}.".format(self.switch))
-        self.operation = None
         self.modified_ports = dict()
         self.deleted_session = None
         if module.params['source_vm_transmitted'] is not None:
@@ -263,15 +262,6 @@ class VMwareVspanSession(PyVmomi):
                 self.module.fail_json(msg="Please provide both VM name and NIC Label")
             self.destination_vm_name = module.params['destination_vm']['name']
             self.destination_vm_nic_label = module.params['destination_vm']['nic_label']
-
-    def set_operation(self):
-        """Sets the operation according to state"""
-        if self.state == 'absent':
-            self.operation = 'remove'
-        elif self.state == 'present' and self.find_session_by_name() is None:
-            self.operation = 'add'
-        else:
-            self.operation = 'edit'
 
     def find_session_by_name(self):
         """Finds a session by name
@@ -329,20 +319,37 @@ class VMwareVspanSession(PyVmomi):
                                                                                  self.destination_vm_nic_label))
 
     def process_operation(self):
-        """Calls the create or delete function based on the operation"""
-        self.set_operation()
-        if self.operation == 'remove':
-            results = self.remove_vspan_session()
-            self.module.exit_json(**results)
-        if self.operation == 'add':
-            self.set_port_for_vm()
-            results = self.add_vspan_session()
-            self.module.exit_json(**results)
-        if self.operation == 'edit':
+        if self.state == 'absent':
+            self.module.exit_json(**self.remove_vspan_session())
+
+        self.set_port_for_vm()
+        desired = self.build_vspan_session()
+        current = self.find_session_by_name()
+        if current is not None:
+            if self.session_matches(current, desired):
+                self.module.exit_json(changed=False, result='Mirroring session is already configured.')
             self.remove_vspan_session()
-            self.set_port_for_vm()
-            results = self.add_vspan_session()
-            self.module.exit_json(**results)
+        self.module.exit_json(**self.add_vspan_session(desired))
+
+    def session_matches(self, current, desired):
+        # Ignore optional settings that the playbook leaves to vCenter.
+        for field, option in (
+            ('enabled', self.enabled), ('sessionType', self.session_type),
+            ('description', self.description), ('encapsulationVlanId', self.encapsulation_vlan_id),
+            ('stripOriginalVlan', self.strip_original_vlan), ('mirroredPacketLength', self.mirrored_packet_length),
+            ('normalTrafficAllowed', self.normal_traffic_allowed), ('samplingRate', self.sampling_rate),
+        ):
+            if option is not None and getattr(current, field) != option:
+                return False
+
+        # A switch can represent an unused endpoint as either absent or empty.
+        for field in ('sourcePortReceived', 'sourcePortTransmitted', 'destinationPort'):
+            actual_ports = getattr(current, field)
+            desired_ports = getattr(desired, field)
+            for selector in ('portKey', 'vlans', 'ipAddress', 'uplinkPortName', 'wildcardPortConnecteeType'):
+                if getattr(actual_ports, selector, []) != getattr(desired_ports, selector, []):
+                    return False
+        return True
 
     def set_port_security_promiscuous(self, ports, state):
         """Set the given port to the given promiscuous state.
@@ -493,7 +500,7 @@ class VMwareVspanSession(PyVmomi):
 
     def check_source_port_transmitted(self, session):
         if self.source_port_transmitted is not None:
-            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=str(self.source_port_transmitted))
+            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=[str(self.source_port_transmitted)])
             if not self.dv_switch.FetchDVPorts(vim.dvs.PortCriteria(portKey=port.portKey)):
                 self.module.fail_json(msg="Couldn't find port: {0:s}".format(self.source_port_transmitted))
             session.sourcePortTransmitted = port
@@ -508,7 +515,7 @@ class VMwareVspanSession(PyVmomi):
                 self.module.fail_json(msg="Couldn't find vlan: {0:s}".format(self.source_port_received))
             session.sourcePortReceived = port
         else:
-            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=str(self.source_port_received))
+            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=[str(self.source_port_received)])
             if not self.dv_switch.FetchDVPorts(vim.dvs.PortCriteria(portKey=port.portKey)):
                 self.module.fail_json(msg="Couldn't find port: {0:s}".format(self.source_port_received))
             session.sourcePortReceived = port
@@ -518,18 +525,18 @@ class VMwareVspanSession(PyVmomi):
             return
 
         if self.session_type == 'encapsulatedRemoteMirrorSource':
-            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(ipAddress=str(self.destination_port))
+            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(ipAddress=[str(self.destination_port)])
             session.destinationPort = port
         if self.session_type == 'remoteMirrorSource':
-            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(uplinkPortName=str(self.destination_port))
+            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(uplinkPortName=[str(self.destination_port)])
             session.destinationPort = port
         if self.session_type == 'remoteMirrorDest':
-            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=str(self.destination_port))
+            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=[str(self.destination_port)])
             if not self.dv_switch.FetchDVPorts(vim.dvs.PortCriteria(portKey=port.portKey)):
                 self.module.fail_json(msg="Couldn't find port: {0:s}".format(self.destination_port))
             session.destinationPort = port
         if self.session_type == 'dvPortMirror':
-            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=str(self.destination_port))
+            port = vim.dvs.VmwareDistributedVirtualSwitch.VspanPorts(portKey=[str(self.destination_port)])
             if not self.dv_switch.FetchDVPorts(vim.dvs.PortCriteria(portKey=port.portKey)):
                 self.module.fail_json(msg="Couldn't find port: {0:s}".format(self.destination_port))
             session.destinationPort = port
@@ -548,12 +555,12 @@ class VMwareVspanSession(PyVmomi):
         if self.sampling_rate is not None:
             session.samplingRate = self.sampling_rate
 
-    def create_vspan_session(self):
-        """Builds up the session, adds the parameters that we specified, then creates it on the vSwitch"""
+    def build_vspan_session(self):
+        """Build the requested session before changing the switch."""
 
         session = vim.dvs.VmwareDistributedVirtualSwitch.VspanSession(
             name=self.name,
-            enabled=True
+            enabled=self.enabled
         )
         if self.session_type is not None:
             session.sessionType = self.session_type
@@ -574,7 +581,9 @@ class VMwareVspanSession(PyVmomi):
                 self.check_destination_port(session)
 
         self.check_self_properties(session)
+        return session
 
+    def create_vspan_session(self, session):
         config_version = self.dv_switch.config.configVersion
         s_spec = vim.dvs.VmwareDistributedVirtualSwitch.VspanConfigSpec(vspanSession=session, operation="add")
         c_spec = vim.dvs.VmwareDistributedVirtualSwitch.ConfigSpec(vspanConfigSpec=[s_spec], configVersion=config_version)
@@ -585,7 +594,7 @@ class VMwareVspanSession(PyVmomi):
             self.restore_original_state()
             self.module.fail_json(msg=task.info.error.msg)
 
-    def add_vspan_session(self):
+    def add_vspan_session(self, session):
         """Calls the necessary functions to create a VSpanSession"""
         results = dict(changed=False, result="")
         promiscous_ports = self.turn_off_promiscuous()
@@ -601,7 +610,7 @@ class VMwareVspanSession(PyVmomi):
                 self.set_port_security_promiscuous([dv_port.key], False)
                 self.modified_ports.update({dv_port.key: True})
         # Now we can create the VspanSession
-        self.create_vspan_session()
+        self.create_vspan_session(session)
         # Finally we can set the destination port to promiscuous mode
         if self.session_type == 'dvPortMirror' or self.session_type == 'remoteMirrorDest':
             self.set_port_security_promiscuous([str(self.destination_port)], True)

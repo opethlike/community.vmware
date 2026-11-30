@@ -66,7 +66,7 @@
         - portgroup_create_result.changed
 
 - name: create a session.
-  vmware_vspan_session:
+  vmware_vspan_session: &mirror_session
     hostname: "{{ vcenter_hostname }}"
     username: "{{ vcenter_username }}"
     password: "{{ vcenter_password }}"
@@ -85,6 +85,15 @@
   assert:
     that:
         - vspan_session_create_result.changed
+
+- name: reapply the same session
+  vmware_vspan_session: *mirror_session
+  register: repeated_session
+
+- name: ensure the session was unchanged
+  assert:
+    that:
+      - not repeated_session.changed
 
 - name: delete a session.
   vmware_vspan_session:

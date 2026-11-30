@@ -1,0 +1,2 @@
+bugfixes:
+  - vmware_vspan_session - honor the requested enabled state and leave matching port mirroring sessions in place when reapplying a playbook (https://github.com/ansible-collections/community.vmware/issues/1404).
