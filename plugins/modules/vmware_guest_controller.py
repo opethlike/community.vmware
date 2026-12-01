@@ -70,6 +70,8 @@ options:
        controller_number:
          description:
          - Disk controller bus number. When O(controllers[].state=absent), this parameter is required.
+         - When O(controllers[].state=present), an omitted number selects the next available bus.
+         - An existing disk controller of the specified type at the requested number is kept.
          - When O(controllers[].type=usb2) or O(controllers[].type=usb3), this parameter is not required.
          type: int
          choices:
@@ -380,36 +382,49 @@ class PyVmomiHelper(PyVmomi):
                                                      " machine '%s' for management." % self.current_vm_obj.name)
         if 10 != self.params.get('sleep_time') <= 300:
             self.sleep_time = self.params.get('sleep_time')
-        exec_get_unused_ctl_bus_number = False
-        controller_config = self.params.get('controllers')
-        for ctl_config in controller_config:
-            if ctl_config:
-                if ctl_config['type'] not in self.device_helper.usb_device_type.keys():
-                    if ctl_config['state'] == 'absent' and ctl_config.get('controller_number') is None:
-                        self.module.fail_json(msg="Disk controller number is required when removing it.")
-                    if ctl_config['state'] == 'present' and not exec_get_unused_ctl_bus_number:
-                        self.get_unused_ctl_bus_number()
-                        exec_get_unused_ctl_bus_number = True
-                # starts from hardware version 13 nvme controller supported
-                if ctl_config['state'] == 'present' and ctl_config['type'] == 'nvme':
-                    vm_hwv = int(self.current_vm_obj.config.version.split('-')[1])
-                    if vm_hwv < 13:
-                        self.module.fail_json(msg="Can not create new NVMe disk controller due to VM hardware version"
-                                                  " is '%s', not >= 13." % vm_hwv)
-        if exec_get_unused_ctl_bus_number:
-            for ctl_config in controller_config:
-                if ctl_config and ctl_config['state'] == 'present' and ctl_config['type'] not in self.device_helper.usb_device_type.keys():
-                    if ctl_config['type'] in self.device_helper.scsi_device_type.keys():
-                        if len(self.disk_ctl_bus_num_list['scsi']) != 0:
-                            ctl_config['controller_number'] = self.disk_ctl_bus_num_list['scsi'].pop(0)
-                        else:
-                            ctl_config['controller_number'] = None
+        controller_config = []
+        numbered = set()
+        unnumbered = []
+        free_buses_loaded = False
+        for ctl_config in self.params['controllers']:
+            if not ctl_config:
+                continue
+            ctl_type = ctl_config['type']
+            bus_number = ctl_config.get('controller_number')
+            if ctl_type in self.device_helper.usb_device_type:
+                controller_config.append(ctl_config)
+                continue
+            if ctl_config['state'] == 'absent':
+                if bus_number is None:
+                    self.module.fail_json(msg="Disk controller number is required when removing it.")
+                controller_config.append(ctl_config)
+                continue
 
-                    elif ctl_config['type'] == 'sata' or ctl_config['type'] == 'nvme':
-                        if len(self.disk_ctl_bus_num_list.get(ctl_config['type'])) != 0:
-                            ctl_config['controller_number'] = self.disk_ctl_bus_num_list.get(ctl_config['type']).pop(0)
-                        else:
-                            ctl_config['controller_number'] = None
+            if ctl_type == 'nvme':
+                vm_hwv = int(self.current_vm_obj.config.version.split('-')[1])
+                if vm_hwv < 13:
+                    self.module.fail_json(msg="Can not create new NVMe disk controller due to VM hardware version"
+                                              " is '%s', not >= 13." % vm_hwv)
+            if not free_buses_loaded:
+                self.get_unused_ctl_bus_number()
+                free_buses_loaded = True
+
+            bus_type = 'scsi' if ctl_type in self.device_helper.scsi_device_type else ctl_type
+            available = self.disk_ctl_bus_num_list[bus_type]
+            if bus_number is None:
+                unnumbered.append((ctl_config, available))
+            elif bus_number in available:
+                available.remove(bus_number)
+                numbered.add((ctl_type, bus_number))
+            elif (ctl_type, bus_number) in numbered or self.check_ctl_disk_exist(ctl_type, bus_number)[0] is not None:
+                continue
+            else:
+                self.module.fail_json(msg="Bus %d is already in use by a different %s controller." % (bus_number, bus_type))
+            controller_config.append(ctl_config)
+
+        # Reserve all requested numbers before allocating any unspecified ones.
+        for ctl_config, available in unnumbered:
+            ctl_config['controller_number'] = available.pop(0) if available else None
 
         return controller_config
 
@@ -465,6 +480,9 @@ class PyVmomiHelper(PyVmomi):
                 else:
                     self.module.warn("Can not find specified controller to remove, type '%s', bus number '%s'."
                                      % (disk_ctl_config['type'], disk_ctl_config.get('controller_number')))
+
+        if not self.config_spec.deviceChange:
+            return {'changed': False, 'failed': False, 'disk_controller_data': self.gather_disk_controller_facts()}
 
         try:
             task = self.current_vm_obj.ReconfigVM_Task(spec=self.config_spec)

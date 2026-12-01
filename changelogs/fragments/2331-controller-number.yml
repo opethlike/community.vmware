@@ -1,0 +1,2 @@
+bugfixes:
+  - vmware_guest_controller - honor an explicit disk controller number and avoid creating another controller on repeated runs (https://github.com/ansible-collections/community.vmware/issues/2331).
