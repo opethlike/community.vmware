@@ -1,0 +1,2 @@
+bugfixes:
+  - vmware_portgroup - treat a port group on another standard switch as already absent from the requested switch (https://github.com/ansible-collections/community.vmware/issues/2390).

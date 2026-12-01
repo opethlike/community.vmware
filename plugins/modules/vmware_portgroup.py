@@ -385,7 +385,7 @@ class VMwareHostPortGroup(PyVmomi):
         """
         portgroups = self.get_all_port_groups_by_host(host_system=host_system)
         for portgroup in portgroups:
-            if portgroup.spec.name == portgroup_name and portgroup.spec.vswitchName != vswitch_name:
+            if self.state == 'present' and portgroup.spec.name == portgroup_name and portgroup.spec.vswitchName != vswitch_name:
                 # portgroup names are unique; there can be only one portgroup with the same name per host
                 self.module.fail_json(msg="The portgroup already exists on vSwitch '%s'" % portgroup.spec.vswitchName)
             if portgroup.spec.name == portgroup_name and portgroup.spec.vswitchName == vswitch_name:
