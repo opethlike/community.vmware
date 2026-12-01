@@ -129,3 +129,20 @@ def test_lib_loading_failure(monkeypatch, fake_ansible_module, key, libname):
 ])
 def test_option_diff(test_options, test_current_options, test_truthy_strings_as_bool):
     assert option_diff(test_options, test_current_options, test_truthy_strings_as_bool)[0].value == test_options["data"]
+
+
+@pytest.mark.parametrize("protected", [True, False, None])
+def test_gather_vm_facts_ha_protection(protected):
+    vm = mock.MagicMock()
+    vm.parent = vm.snapshot = vm.guest.ipAddress = vm.config.files = None
+    vm.summary.runtime.host = vm.summary.runtime.question = None
+
+    state = None if protected is None else pyvmomi.vim.vm.RuntimeInfo.DasProtectionState(dasProtected=protected)
+    # HA protection can disappear when the VM powers off between property fetches.
+    protection = mock.PropertyMock(side_effect=[state, None])
+    type(vm.summary.runtime).dasVmProtection = protection
+
+    facts = vmware_module_utils.gather_vm_facts(mock.Mock(), vm)
+
+    assert facts['hw_guest_ha_state'] is protected
+    protection.assert_called_once_with()

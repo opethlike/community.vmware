@@ -1,0 +1,2 @@
+bugfixes:
+  - vmware_guest_info - avoid a failure gathering VM facts when HA protection disappears during a power transition (https://github.com/ansible-collections/community.vmware/issues/1820).

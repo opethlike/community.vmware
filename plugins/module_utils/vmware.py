@@ -456,8 +456,9 @@ def gather_vm_facts(content, vm):
             # proceed without this value. This value does not contribute or hamper
             # provisioning or power management operations.
             pass
-    if vm.summary.runtime.dasVmProtection:
-        facts['hw_guest_ha_state'] = vm.summary.runtime.dasVmProtection.dasProtected
+    protection = vm.summary.runtime.dasVmProtection
+    if protection is not None:
+        facts['hw_guest_ha_state'] = protection.dasProtected
 
     datastores = vm.datastore
     for ds in datastores:
