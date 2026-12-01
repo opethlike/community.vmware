@@ -87,13 +87,13 @@ options:
                 type: list
                 description:
                 - List of active adapters used for load balancing.
-                - All vmnics are used as active adapters if O(teaming.active_adapters) and O(teaming.standby_adapters) are not defined.
+                - The port group inherits the vSwitch failover order when neither adapter list contains any vmnics.
                 elements: str
             standby_adapters:
                 type: list
                 description:
                 - List of standby adapters used for failover.
-                - All vmnics are used as active adapters if O(teaming.active_adapters) and O(teaming.standby_adapters) are not defined.
+                - The port group inherits the vSwitch failover order when neither adapter list contains any vmnics.
                 elements: str
         required: false
         aliases: [ 'teaming_policy' ]
@@ -917,9 +917,7 @@ class VMwareHostPortGroup(PyVmomi):
                 teaming_policy.rollingOrder = None
             else:
                 teaming_policy.rollingOrder = not self.teaming_failback
-            if self.teaming_failover_order_active is None and self.teaming_failover_order_standby is None:
-                teaming_policy.nicOrder = None
-            else:
+            if self.teaming_failover_order_active or self.teaming_failover_order_standby:
                 teaming_policy.nicOrder = self.create_nic_order_policy()
             if self.teaming_failure_detection is None:
                 teaming_policy.failureCriteria = None

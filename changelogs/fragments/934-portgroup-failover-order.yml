@@ -1,0 +1,2 @@
+bugfixes:
+  - vmware_portgroup - inherit the vSwitch failover order when creating a port group with teaming options but no active or standby adapters (https://github.com/ansible-collections/community.vmware/issues/934).
